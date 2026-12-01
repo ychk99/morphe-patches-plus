@@ -6,6 +6,10 @@ run-name: Plus release ${{ inputs.upstream_tag || 'of the newest Morphe release'
 # least 6 hours, or the release given as upstream_tag, and ends without a build when this
 # repository already has a release of that Morphe version made with the same patches.
 on:
+  schedule:
+    # Every 2 hours at minute 23, so a new Morphe release is built within about 2 hours of its
+    # 6-hour wait.
+    - cron: "23 */2 * * *"
   workflow_dispatch:
     inputs:
       upstream_tag:
