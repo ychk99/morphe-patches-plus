@@ -1,0 +1,2 @@
+# The patch files must reach git apply byte for byte, without line-end conversion.
+*.patch -text

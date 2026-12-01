@@ -1,0 +1,241 @@
+name: Plus release
+run-name: Plus release ${{ inputs.upstream_tag || 'of the newest Morphe release' }}
+
+# Builds Morphe Patches with the patches in patches/ added and publishes the bundle as the release
+# v<Morphe version>-plus.<n>. It builds Morphe's newest stable release that has been public for at
+# least 6 hours, or the release given as upstream_tag, and ends without a build when this
+# repository already has a release of that Morphe version made with the same patches.
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Morphe release to build, for example v2.4.0. Empty means the newest stable release that is at least 6 hours old.
+        type: string
+        default: ""
+
+# Never run two at once: they would race on the tag and the release.
+concurrency:
+  group: plus-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write # the patches-list.json commit, the tag and the release
+  packages: read # Morphe's GitHub Packages registry, for the build
+
+env:
+  UPSTREAM: MorpheApp/morphe-patches
+  COOLDOWN_HOURS: "6"
+  # The patch this repository adds. The release must list it, as a default patch.
+  ADDED_PATCH: Remember audio/video mode
+
+jobs:
+  release:
+    name: Build and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags and history, to compare the patches with the last plus release
+
+      - name: Choose the Morphe release
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            if ! [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::upstream_tag must be a stable Morphe release tag such as v2.4.0"
+              exit 1
+            fi
+            gh api "repos/$UPSTREAM/releases/tags/$INPUT_TAG" > "$RUNNER_TEMP/upstream-release.json"
+            if ! jq -e '((.draft or .prerelease) | not) and any(.assets[]; .name | endswith(".mpp"))' "$RUNNER_TEMP/upstream-release.json" > /dev/null; then
+              echo "::error::$INPUT_TAG is not a stable release of $UPSTREAM with a .mpp file"
+              exit 1
+            fi
+            tag="$INPUT_TAG"
+          else
+            # The rule of the builder's [sources.morphe]: the newest stable release with a .mpp file
+            # that has been public for COOLDOWN_HOURS. Drafts and pre-releases are skipped.
+            cutoff=$(( $(date -u +%s) - COOLDOWN_HOURS * 3600 ))
+            gh api "repos/$UPSTREAM/releases?per_page=100" > "$RUNNER_TEMP/upstream-releases.json"
+            tag=$(jq -r --argjson cutoff "$cutoff" '
+              [ .[] | select(((.draft or .prerelease) | not)
+                  and any(.assets[]; .name | endswith(".mpp"))
+                  and .published_at != null
+                  and ((.published_at | fromdateiso8601) <= $cutoff)) ]
+              | sort_by(.published_at) | last | .tag_name // empty' "$RUNNER_TEMP/upstream-releases.json")
+            if [ -z "$tag" ]; then
+              echo "::error::No stable release of $UPSTREAM has been public for $COOLDOWN_HOURS hours"
+              exit 1
+            fi
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Unexpected tag format in $UPSTREAM: $tag"
+              exit 1
+            fi
+          fi
+          version="${tag#v}"
+
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/own-releases.json"
+
+          # Never publish an older Morphe version after a newer one: the builder takes the most
+          # recently published release.
+          newest_built=$(jq -r '.[] | select((.draft or .prerelease) | not) | .tag_name
+            | capture("^v(?<v>[0-9]+\\.[0-9]+\\.[0-9]+)-plus\\.[0-9]+$")? | .v' "$RUNNER_TEMP/own-releases.json" | sort -V | tail -n 1)
+          if [ -n "$newest_built" ] && [ "$newest_built" != "$version" ] \
+            && [ "$(printf '%s\n' "$newest_built" "$version" | sort -V | tail -n 1)" = "$newest_built" ]; then
+            if [ -n "$INPUT_TAG" ]; then
+              echo "::error::Morphe $newest_built is already built here. A build of the older $version would become the newest release."
+              exit 1
+            fi
+            echo "::notice::Morphe's newest stable release $tag is older than $newest_built, which is already built here. Nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Plus releases and tags already made for this Morphe version.
+          last_rel=$(jq -r --arg p "v$version-plus." '[ .[] | select((.draft or .prerelease) | not) | .tag_name
+            | select(startswith($p)) | ltrimstr($p) | select(test("^[0-9]+$")) | tonumber ] | max // 0' "$RUNNER_TEMP/own-releases.json")
+          last_tag=0
+          for t in $(git tag --list "v$version-plus.*"); do
+            k="${t##*-plus.}"
+            if [[ "$k" =~ ^[0-9]+$ ]] && [ "$k" -gt "$last_tag" ]; then
+              last_tag="$k"
+            fi
+          done
+          if [ "$last_rel" -gt 0 ] && git diff --quiet "v$version-plus.$last_rel" HEAD -- patches/; then
+            echo "::notice::Morphe $tag is already built here as v$version-plus.$last_rel with the same patches. Nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          n=$(( (last_rel > last_tag ? last_rel : last_tag) + 1 ))
+          plus_version="$version-plus.$n"
+          {
+            echo "build=true"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "n=$n"
+            echo "plus_version=$plus_version"
+            echo "plus_tag=v$plus_version"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building Morphe $tag with the added patches as v$plus_version"
+
+      - name: Get Morphe's source and add the patches
+        if: steps.choose.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.choose.outputs.tag }}
+          PLUS_VERSION: ${{ steps.choose.outputs.plus_version }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch "$TAG" "https://github.com/$UPSTREAM.git" "$RUNNER_TEMP/up"
+          # A patch that does not apply fails the run: no release.
+          git -C "$RUNNER_TEMP/up" apply --3way --verbose "$GITHUB_WORKSPACE"/patches/*.patch
+          sed -i -E "s/^version *=.*/version = $PLUS_VERSION/" "$RUNNER_TEMP/up/gradle.properties"
+          grep -E '^version *=' "$RUNNER_TEMP/up/gradle.properties"
+          git -C "$RUNNER_TEMP/up" status --short
+
+      - name: Set up Java
+        if: steps.choose.outputs.build == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build the patches
+        if: steps.choose.outputs.build == 'true'
+        working-directory: ${{ runner.temp }}/up
+        env:
+          # Morphe's settings.gradle.kts reads these for its GitHub Packages registry.
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PATCHES_NAME: Morphe Patches plus Remember audio/video mode (modified build)
+        run: |
+          set -euo pipefail
+          # The patch list first: its task builds and tests the bundle. buildAndroid then adds the
+          # DEX file to the bundle in place, so it runs last, in a Gradle run of its own.
+          ./gradlew generatePatchesList --no-daemon "-PpatchesName=$PATCHES_NAME"
+          ./gradlew :patches:buildAndroid --no-daemon "-PpatchesName=$PATCHES_NAME"
+          ls -l patches/build/libs
+
+      - name: Check the bundle and the patch list
+        id: bundle
+        if: steps.choose.outputs.build == 'true'
+        env:
+          PLUS_VERSION: ${{ steps.choose.outputs.plus_version }}
+        run: |
+          set -euo pipefail
+          mpp="$RUNNER_TEMP/up/patches/build/libs/patches-$PLUS_VERSION.mpp"
+          test -f "$mpp"
+          unzip -Z1 "$mpp" > "$RUNNER_TEMP/mpp-files.txt"
+          if ! grep -qE '^classes[0-9]*\.dex$' "$RUNNER_TEMP/mpp-files.txt"; then
+            echo "::error::The bundle has no DEX file"
+            exit 1
+          fi
+          jq --arg v "$PLUS_VERSION" '.version = $v' "$RUNNER_TEMP/up/patches-list.json" > patches-list.json
+          if ! jq -e --arg n "$ADDED_PATCH" 'any(.patches[]; .name == $n and .default == true)' patches-list.json > /dev/null; then
+            echo "::error::patches-list.json does not list \"$ADDED_PATCH\" as a default patch"
+            exit 1
+          fi
+          echo "mpp=$mpp" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$mpp" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          sha256sum "$mpp"
+
+      - name: Commit the patch list and publish the release
+        if: steps.choose.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.choose.outputs.tag }}
+          VERSION: ${{ steps.choose.outputs.version }}
+          N: ${{ steps.choose.outputs.n }}
+          PLUS_TAG: ${{ steps.choose.outputs.plus_tag }}
+          MPP: ${{ steps.bundle.outputs.mpp }}
+          SHA256: ${{ steps.bundle.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add patches-list.json
+          if ! git diff --cached --quiet; then
+            git commit --quiet -m "Patch list of $PLUS_TAG [skip ci]"
+            git push --quiet origin HEAD:main
+          fi
+          target=$(git rev-parse HEAD)
+          {
+            echo "Morphe Patches $VERSION with one added patch for YouTube Music: Remember audio/video mode."
+            echo
+            echo "This is a modified build of Morphe Patches. It is not provided or endorsed by Morphe."
+            echo
+            echo "- Built from Morphe's release $TAG: https://github.com/$UPSTREAM/releases/tag/$TAG"
+            for f in patches/*.patch; do
+              echo "- The added patch: https://github.com/$GITHUB_REPOSITORY/blob/$PLUS_TAG/$f"
+            done
+            echo "- License: GNU General Public License v3.0 with the additional terms in NOTICE: https://github.com/$GITHUB_REPOSITORY/blob/$PLUS_TAG/NOTICE"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$PLUS_TAG" "$MPP" --repo "$GITHUB_REPOSITORY" --target "$target" \
+            --title "Morphe patches $VERSION plus Remember audio/video mode ($N)" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          # The builder needs GitHub's sha256 digest of the asset.
+          digest=""
+          for _ in 1 2 3 4 5 6; do
+            digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PLUS_TAG" --jq '.assets[] | select(.name | endswith(".mpp")) | .digest // ""')
+            [ -n "$digest" ] && break
+            sleep 10
+          done
+          if [ "$digest" != "sha256:$SHA256" ]; then
+            echo "::error::GitHub's digest of the release file ($digest) does not match sha256:$SHA256"
+            exit 1
+          fi
+          {
+            echo "### $PLUS_TAG"
+            echo
+            echo "Built from Morphe's $TAG at commit $target."
+            echo
+            echo "- File: $(basename "$MPP")"
+            echo "- sha256: $SHA256"
+          } >> "$GITHUB_STEP_SUMMARY"

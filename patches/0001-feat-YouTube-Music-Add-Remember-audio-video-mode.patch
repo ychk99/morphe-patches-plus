@@ -1,0 +1,423 @@
+From c7c247817adba0c19674ea65020055e1db35d6b9 Mon Sep 17 00:00:00 2001
+From: J7 local build <j7@localhost>
+Date: Sun, 29 Nov 2026 23:16:48 +0100
+Subject: [PATCH] feat(YouTube Music): Add Remember audio/video mode
+
+---
+ .../patches/RememberAudioVideoModePatch.java  |  79 ++++++
+ .../extension/music/settings/Settings.java    |   2 +
+ .../remember/audiovideomode/Fingerprints.kt   |  26 ++
+ .../RememberAudioVideoModePatch.kt            | 253 ++++++++++++++++++
+ .../addresources/values/music/strings.xml     |   4 +
+ 5 files changed, 364 insertions(+)
+ create mode 100644 extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java
+ create mode 100644 patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt
+ create mode 100644 patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt
+
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java
+new file mode 100644
+index 000000000..738d50e3b
+--- /dev/null
++++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java
+@@ -0,0 +1,79 @@
++/*
++ * Copyright 2026 Morphe.
++ * https://github.com/MorpheApp/morphe-patches
++ *
++ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
++ */
++
++package app.morphe.extension.music.patches;
++
++import app.morphe.extension.music.settings.Settings;
++import app.morphe.extension.shared.Logger;
++
++/**
++ * Remembers the last mode picked with the Song and Video switch of the player and starts
++ * playback in it.
++ * <p>
++ * The app decides the mode of a new track, a new playlist and the queue restored at app start
++ * from its setting 'Don't play music videos' (on: Song, off: Video). While this patch is on,
++ * those playback reads return the remembered mode instead. The setting itself is not changed,
++ * so turning this patch off brings back the app's own behaviour.
++ */
++@SuppressWarnings("unused")
++public final class RememberAudioVideoModePatch {
++
++    /**
++     * Mode names of the app's content mode enum that the Song and Video switch sets.
++     */
++    private static final String SONG_PICKED = "ATV_PREFERRED_USER_TRIGGERED";
++    private static final String VIDEO_PICKED = "OMV_PREFERRED_USER_TRIGGERED";
++
++    private RememberAudioVideoModePatch() {
++    }
++
++    /**
++     * Injection point. Called after the Song and Video switch set a new mode.
++     */
++    public static void saveAudioVideoMode(Enum<?> mode) {
++        try {
++            if (mode == null || !Settings.REMEMBER_AUDIO_VIDEO_MODE.get()) return;
++
++            final String name = mode.name();
++            final boolean video;
++            if (VIDEO_PICKED.equals(name)) {
++                video = true;
++            } else if (SONG_PICKED.equals(name)) {
++                video = false;
++            } else {
++                return;
++            }
++
++            if (Settings.SAVED_VIDEO_MODE.get() != video) {
++                Settings.SAVED_VIDEO_MODE.save(video);
++            }
++            Logger.printDebug(() -> "Remembered mode: " + (video ? "Video" : "Song"));
++        } catch (Exception ex) {
++            Logger.printException(() -> "saveAudioVideoMode failure", ex);
++        }
++    }
++
++    /**
++     * Injection point. Playback reads of the app setting 'Don't play music videos'.
++     *
++     * @param dontPlayMusicVideos The saved value of the setting.
++     * @return The saved value while this patch is off, otherwise true for Song mode
++     *         (the default until a mode is picked) and false for Video mode.
++     */
++    public static boolean dontPlayMusicVideos(boolean dontPlayMusicVideos) {
++        try {
++            if (!Settings.REMEMBER_AUDIO_VIDEO_MODE.get()) return dontPlayMusicVideos;
++
++            final boolean video = Settings.SAVED_VIDEO_MODE.get();
++            Logger.printDebug(() -> "Remembered mode used: " + (video ? "Video" : "Song"));
++            return !video;
++        } catch (Exception ex) {
++            Logger.printException(() -> "dontPlayMusicVideos failure", ex);
++            return dontPlayMusicVideos;
++        }
++    }
++}
+diff --git a/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java b/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
+index 570739088..ee6d3570d 100644
+--- a/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
++++ b/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
+@@ -297,6 +297,8 @@ public class Settings extends SharedYouTubeSettings {
+     public static final EnumSetting<TapAction> PLAYLIST_TRACK_TAP_ACTION = new EnumSetting<>("morphe_music_playlist_track_tap_action", TapAction.DEFAULT);
+     public static final BooleanSetting QUEUE_LIKE_FILTER = new BooleanSetting("morphe_music_queue_like_filter", FALSE);
+     public static final IntegerSetting QUEUE_LIKE_FILTER_MINIMUM_LIKES = new IntegerSetting("morphe_music_queue_like_filter_minimum_likes", 1000, parent(QUEUE_LIKE_FILTER));
++    public static final BooleanSetting REMEMBER_AUDIO_VIDEO_MODE = new BooleanSetting("morphe_music_remember_audio_video_mode", FALSE, false, parentNot(HIDE_AUDIO_VIDEO_TOGGLE));
++    public static final BooleanSetting SAVED_VIDEO_MODE = new BooleanSetting("morphe_music_saved_video_mode", FALSE, parent(REMEMBER_AUDIO_VIDEO_MODE));
+     public static final BooleanSetting REMEMBER_REPEAT_STATE = new BooleanSetting("morphe_music_remember_repeat_state", FALSE, true, parentNot(HIDE_REPEAT_BUTTON));
+     public static final BooleanSetting REMEMBER_SHUFFLE_STATE = new BooleanSetting("morphe_music_remember_shuffle_state", FALSE, true, parentNot(HIDE_SHUFFLE_BUTTON));
+     public static final BooleanSetting SAVED_SHUFFLE_STATE = new BooleanSetting("morphe_music_saved_shuffle_state", FALSE, parent(REMEMBER_SHUFFLE_STATE));
+diff --git a/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt
+new file mode 100644
+index 000000000..51fc00a05
+--- /dev/null
++++ b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt
+@@ -0,0 +1,26 @@
++/*
++ * Copyright 2026 Morphe.
++ * https://github.com/MorpheApp/morphe-patches
++ *
++ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
++ */
++
++package app.morphe.patches.music.interaction.remember.audiovideomode
++
++import app.morphe.patcher.Fingerprint
++
++/**
++ * Static initializer of the enum that holds the content mode of the player: the song
++ * (audio track version) or the official music video, picked by the app or by the user with the
++ * Song and Video switch.
++ */
++internal object ContentModeEnumFingerprint : Fingerprint(
++    name = "<clinit>",
++    returnType = "V",
++    parameters = listOf(),
++    strings = listOf(
++        "DONT_PLAY_VIDEO_OVERRIDE",
++        "ATV_PREFERRED_USER_TRIGGERED",
++        "OMV_PREFERRED_USER_TRIGGERED"
++    )
++)
+diff --git a/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt
+new file mode 100644
+index 000000000..f2867d953
+--- /dev/null
++++ b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt
+@@ -0,0 +1,253 @@
++/*
++ * Copyright 2026 Morphe.
++ * https://github.com/MorpheApp/morphe-patches
++ *
++ * See the included NOTICE file for GPLv3 Section 7 terms that apply to Morphe contributions.
++ */
++
++package app.morphe.patches.music.interaction.remember.audiovideomode
++
++import app.morphe.patcher.Fingerprint
++import app.morphe.patcher.anyInstruction
++import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
++import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
++import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
++import app.morphe.patcher.extensions.InstructionExtensions.instructions
++import app.morphe.patcher.fieldAccess
++import app.morphe.patcher.methodCall
++import app.morphe.patcher.patch.PatchException
++import app.morphe.patcher.patch.patch
++import app.morphe.patcher.string
++import app.morphe.patcher.util.getReference
++import app.morphe.patches.music.misc.extension.sharedExtensionPatch
++import app.morphe.patches.music.misc.settings.PreferenceScreen
++import app.morphe.patches.music.misc.settings.settingsPatch
++import app.morphe.patches.music.shared.Constants.COMPATIBILITY_YOUTUBE_MUSIC
++import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
++import app.morphe.util.indexOfFirstInstructionOrThrow
++import com.android.tools.smali.dexlib2.Opcode
++import com.android.tools.smali.dexlib2.iface.Method
++import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
++import com.android.tools.smali.dexlib2.iface.instruction.Instruction
++import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
++import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
++import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
++import com.android.tools.smali.dexlib2.iface.reference.FieldReference
++import com.android.tools.smali.dexlib2.iface.reference.MethodReference
++import com.android.tools.smali.dexlib2.iface.reference.StringReference
++
++private const val EXTENSION_CLASS =
++    "Lapp/morphe/extension/music/patches/RememberAudioVideoModePatch;"
++
++/**
++ * Key of the app setting 'Don't play music videos', saved per account.
++ * On: new tracks start in Song mode. Off: music videos start in Video mode.
++ */
++private const val DONT_PLAY_VIDEO_KEY = "pref_key_dont_play_video"
++
++/**
++ * The app's settings screens show and save 'Don't play music videos' itself,
++ * so their reads keep the saved value.
++ */
++private const val APP_SETTINGS_PACKAGE = "Lcom/google/android/apps/youtube/music/settings/"
++
++val rememberAudioVideoModePatch = patch(
++    name = "Remember audio/video mode",
++    description = "Adds an option to remember the last mode picked with the Song and Video switch " +
++            "and to start new tracks and playlists in that mode."
++) {
++    dependsOn(
++        sharedExtensionPatch,
++        settingsPatch
++    )
++
++    compatibleWith(COMPATIBILITY_YOUTUBE_MUSIC)
++
++    execute {
++        PreferenceScreen.PLAYER.addPreferences(
++            SwitchPreference("morphe_music_remember_audio_video_mode", summary = true)
++        )
++
++        // region Save the mode picked with the Song and Video switch.
++
++        val modeEnum = ContentModeEnumFingerprint.originalClassDef.type
++        val enumInitializer = ContentModeEnumFingerprint.originalMethod
++
++        // The field names of the enum are obfuscated: find the two modes the switch sets
++        // by their constant names in the static initializer.
++        fun userPickedModeField(constantName: String): FieldReference {
++            val nameIndex = enumInitializer.indexOfFirstInstructionOrThrow {
++                opcode == Opcode.CONST_STRING &&
++                        getReference<StringReference>()?.string == constantName
++            }
++            val putIndex = enumInitializer.indexOfFirstInstructionOrThrow(nameIndex, Opcode.SPUT_OBJECT)
++
++            return enumInitializer.getInstruction<ReferenceInstruction>(putIndex).reference as FieldReference
++        }
++
++        val userPickedModeFields = listOf(
++            userPickedModeField("ATV_PREFERRED_USER_TRIGGERED"),
++            userPickedModeField("OMV_PREFERRED_USER_TRIGGERED")
++        )
++
++        // The switch reads one of the two modes and passes it to the setter of the current mode.
++        val switchMatches = Fingerprint(
++            returnType = "V",
++            filters = listOf(
++                anyInstruction(
++                    *userPickedModeFields.map { field ->
++                        fieldAccess(
++                            definingClass = modeEnum,
++                            name = field.name,
++                            type = modeEnum,
++                            opcode = Opcode.SGET_OBJECT
++                        )
++                    }.toTypedArray()
++                ),
++                methodCall(
++                    opcode = Opcode.INVOKE_VIRTUAL,
++                    parameters = listOf(modeEnum),
++                    returnType = "V"
++                )
++            ),
++            custom = { _, classDef -> classDef.type != modeEnum }
++        ).matchAll()
++
++        switchMatches.forEach { match ->
++            val setModeIndex = match.instructionMatches.last().index
++
++            match.method.apply {
++                val modeRegister = getInstruction<FiveRegisterInstruction>(setModeIndex).registerD
++
++                addInstruction(
++                    setModeIndex + 1,
++                    "invoke-static { v$modeRegister }, $EXTENSION_CLASS->" +
++                            "saveAudioVideoMode(Ljava/lang/Enum;)V"
++                )
++            }
++        }
++
++        // endregion
++
++        // region Start new tracks, playlists and the restored queue in the remembered mode.
++
++        var keyReadsChanged = 0
++
++        Fingerprint(
++            filters = listOf(string(DONT_PLAY_VIDEO_KEY)),
++            custom = { _, classDef ->
++                !classDef.type.startsWith(APP_SETTINGS_PACKAGE) && classDef.type != EXTENSION_CLASS
++            }
++        ).matchAllOrNull()?.forEach { match ->
++            match.method.apply {
++                // Last to first, so the indexes of the earlier reads stay valid.
++                keyReadResultIndices().asReversed().forEach { moveResultIndex ->
++                    val register = getInstruction<OneRegisterInstruction>(moveResultIndex).registerA
++
++                    addInstructions(
++                        moveResultIndex + 1,
++                        """
++                            invoke-static { v$register }, $EXTENSION_CLASS->dontPlayMusicVideos(Z)Z
++                            move-result v$register
++                        """
++                    )
++
++                    keyReadsChanged++
++                }
++            }
++        }
++
++        if (keyReadsChanged == 0) {
++            throw PatchException("Could not find a read of $DONT_PLAY_VIDEO_KEY")
++        }
++
++        // endregion
++    }
++}
++
++private val INVOKE_OPCODES = setOf(
++    Opcode.INVOKE_VIRTUAL,
++    Opcode.INVOKE_INTERFACE,
++    Opcode.INVOKE_STATIC,
++    Opcode.INVOKE_DIRECT,
++    Opcode.INVOKE_SUPER,
++    Opcode.INVOKE_VIRTUAL_RANGE,
++    Opcode.INVOKE_INTERFACE_RANGE,
++    Opcode.INVOKE_STATIC_RANGE,
++    Opcode.INVOKE_DIRECT_RANGE,
++    Opcode.INVOKE_SUPER_RANGE
++)
++
++private fun Instruction.invokeRegisters(): List<Int> = when (this) {
++    is FiveRegisterInstruction ->
++        listOf(registerC, registerD, registerE, registerF, registerG).take(registerCount)
++    is RegisterRangeInstruction ->
++        (startRegister until startRegister + registerCount).toList()
++    else -> emptyList()
++}
++
++private fun MethodReference.isGetBoolean() = name == "getBoolean" &&
++        returnType == "Z" &&
++        parameterTypes.map { it.toString() } == listOf("Ljava/lang/String;", "Z")
++
++/**
++ * Finds the boolean reads of [DONT_PLAY_VIDEO_KEY] in this method.
++ *
++ * The key is followed from its `const-string` through the registers that hold it, also when
++ * the compiler loads the constant once at the start of the method for several reads, and when
++ * a call adds the account prefix to it. A register stops holding the key when another
++ * instruction writes it.
++ *
++ * @return The indexes of the move-result instructions that receive the reads, in order.
++ */
++private fun Method.keyReadResultIndices(): List<Int> {
++    val instructionList = instructions.toList()
++    val keyRegisters = mutableSetOf<Int>()
++    val readResults = mutableListOf<Int>()
++    var keyDerivedByCall = false
++
++    instructionList.forEachIndexed { index, instruction ->
++        val opcode = instruction.opcode
++
++        if (opcode == Opcode.MOVE_RESULT_OBJECT && keyDerivedByCall) {
++            keyRegisters += (instruction as OneRegisterInstruction).registerA
++            keyDerivedByCall = false
++            return@forEachIndexed
++        }
++        keyDerivedByCall = false
++
++        if (opcode in INVOKE_OPCODES) {
++            val reference = (instruction as ReferenceInstruction).reference as? MethodReference
++                ?: return@forEachIndexed
++            val registers = instruction.invokeRegisters()
++
++            if (reference.isGetBoolean()) {
++                if (registers.getOrNull(1) in keyRegisters &&
++                    instructionList.getOrNull(index + 1)?.opcode == Opcode.MOVE_RESULT
++                ) {
++                    readResults += index + 1
++                }
++            } else if (reference.returnType == "Ljava/lang/String;" &&
++                registers.any { it in keyRegisters }
++            ) {
++                // The key with the account prefix added.
++                keyDerivedByCall = true
++            }
++            return@forEachIndexed
++        }
++
++        if (opcode.setsRegister() && instruction is OneRegisterInstruction) {
++            val register = instruction.registerA
++            keyRegisters -= register
++            if (opcode.setsWideRegister()) keyRegisters -= register + 1
++
++            if ((opcode == Opcode.CONST_STRING || opcode == Opcode.CONST_STRING_JUMBO) &&
++                (instruction as ReferenceInstruction).getReference<StringReference>()?.string == DONT_PLAY_VIDEO_KEY
++            ) {
++                keyRegisters += register
++            }
++        }
++    }
++
++    return readResults
++}
+diff --git a/patches/src/main/resources/addresources/values/music/strings.xml b/patches/src/main/resources/addresources/values/music/strings.xml
+index 267795c19..0201eac5f 100644
+--- a/patches/src/main/resources/addresources/values/music/strings.xml
++++ b/patches/src/main/resources/addresources/values/music/strings.xml
+@@ -281,6 +281,10 @@ Pausing crossfade to watch a music video can leave some videos black. Pausing cr
+     <string name="morphe_music_crossfade_about_credit_title">Credit</string>
+     <string name="morphe_music_crossfade_about_credit_summary">Crossfade feature by VazerOG</string>
+ 
++    <!-- interaction.remember.audiovideomode.rememberAudioVideoModePatch -->
++    <string name="morphe_music_remember_audio_video_mode_title">Remember audio/video mode</string>
++    <string name="morphe_music_remember_audio_video_mode_summary">Starts new tracks in the mode last picked with the Song and Video switch. Starts in Song mode until a mode is picked. Overrides the app setting \'Don\'t play music videos\'</string>
++
+     <!-- interaction.remember.repeatstate.rememberRepeatStatePatch-->
+     <string name="morphe_music_remember_repeat_state_title">Remember repeat state</string>
+ 
+-- 
+2.55.0.windows.4
+
