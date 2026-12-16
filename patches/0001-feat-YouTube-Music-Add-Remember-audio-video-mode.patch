@@ -1,6 +1,6 @@
-From c7c247817adba0c19674ea65020055e1db35d6b9 Mon Sep 17 00:00:00 2001
+From b1a36a1614377ca5184f4140e06485bc845b55fd Mon Sep 17 00:00:00 2001
 From: J7 local build <j7@localhost>
-Date: Sun, 29 Nov 2026 23:16:48 +0100
+Date: Wed, 16 Dec 2026 08:52:17 +0000
 Subject: [PATCH] feat(YouTube Music): Add Remember audio/video mode
 
 ---
@@ -16,7 +16,7 @@ Subject: [PATCH] feat(YouTube Music): Add Remember audio/video mode
 
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java b/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java
 new file mode 100644
-index 000000000..738d50e3b
+index 0000000000000000000000000000000000000000..738d50e3b17e6c1ba63f2039a0731d32bc6b2731
 --- /dev/null
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/patches/RememberAudioVideoModePatch.java
 @@ -0,0 +1,79 @@
@@ -100,10 +100,10 @@ index 000000000..738d50e3b
 +    }
 +}
 diff --git a/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java b/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
-index 570739088..ee6d3570d 100644
+index c7cf472601fe2b52005c90c1186244c89837d701..26157647f280df123a5840d5ee316982aba2f5c4 100644
 --- a/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
 +++ b/extensions/music/src/main/java/app/morphe/extension/music/settings/Settings.java
-@@ -297,6 +297,8 @@ public class Settings extends SharedYouTubeSettings {
+@@ -475,6 +475,8 @@ public class Settings extends SharedYouTubeSettings {
      public static final EnumSetting<TapAction> PLAYLIST_TRACK_TAP_ACTION = new EnumSetting<>("morphe_music_playlist_track_tap_action", TapAction.DEFAULT);
      public static final BooleanSetting QUEUE_LIKE_FILTER = new BooleanSetting("morphe_music_queue_like_filter", FALSE);
      public static final IntegerSetting QUEUE_LIKE_FILTER_MINIMUM_LIKES = new IntegerSetting("morphe_music_queue_like_filter_minimum_likes", 1000, parent(QUEUE_LIKE_FILTER));
@@ -114,7 +114,7 @@ index 570739088..ee6d3570d 100644
      public static final BooleanSetting SAVED_SHUFFLE_STATE = new BooleanSetting("morphe_music_saved_shuffle_state", FALSE, parent(REMEMBER_SHUFFLE_STATE));
 diff --git a/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt
 new file mode 100644
-index 000000000..51fc00a05
+index 0000000000000000000000000000000000000000..51fc00a052a02262af677e2d161dac042034a618
 --- /dev/null
 +++ b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/Fingerprints.kt
 @@ -0,0 +1,26 @@
@@ -146,7 +146,7 @@ index 000000000..51fc00a05
 +)
 diff --git a/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt
 new file mode 100644
-index 000000000..f2867d953
+index 0000000000000000000000000000000000000000..f2867d9539899de68abb473f29005a51dc4f0403
 --- /dev/null
 +++ b/patches/src/main/kotlin/app/morphe/patches/music/interaction/remember/audiovideomode/RememberAudioVideoModePatch.kt
 @@ -0,0 +1,253 @@
@@ -404,12 +404,12 @@ index 000000000..f2867d953
 +    return readResults
 +}
 diff --git a/patches/src/main/resources/addresources/values/music/strings.xml b/patches/src/main/resources/addresources/values/music/strings.xml
-index 267795c19..0201eac5f 100644
+index 13598e9746eea9f83bc6ad80c640daf022f615b4..61fc686adaf2f54251171b0ab540e04c8c953a75 100644
 --- a/patches/src/main/resources/addresources/values/music/strings.xml
 +++ b/patches/src/main/resources/addresources/values/music/strings.xml
-@@ -281,6 +281,10 @@ Pausing crossfade to watch a music video can leave some videos black. Pausing cr
-     <string name="morphe_music_crossfade_about_credit_title">Credit</string>
-     <string name="morphe_music_crossfade_about_credit_summary">Crossfade feature by VazerOG</string>
+@@ -261,6 +261,10 @@ Pausing crossfade to watch a music video can leave some videos black. Pausing cr
+     <string name="morphe_music_crossfade_about_unsupported_title">Not supported</string>
+     <string name="morphe_music_crossfade_about_unsupported_summary">Casting or mirroring audio (Chromecast, screen or audio mirroring)</string>
  
 +    <!-- interaction.remember.audiovideomode.rememberAudioVideoModePatch -->
 +    <string name="morphe_music_remember_audio_video_mode_title">Remember audio/video mode</string>
@@ -419,5 +419,5 @@ index 267795c19..0201eac5f 100644
      <string name="morphe_music_remember_repeat_state_title">Remember repeat state</string>
  
 -- 
-2.55.0.windows.4
+2.43.0
 

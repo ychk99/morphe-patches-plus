@@ -137,7 +137,11 @@ jobs:
           PLUS_VERSION: ${{ steps.choose.outputs.plus_version }}
         run: |
           set -euo pipefail
-          git clone --quiet --depth 1 --branch "$TAG" "https://github.com/$UPSTREAM.git" "$RUNNER_TEMP/up"
+          # Morphe's full history without file contents (blobless clone). With it, git apply --3way
+          # fetches the version of each file a patch was made against and merges the patch into the
+          # new release, so the patch still applies when Morphe changes the lines around it. This
+          # needs patches made with full blob ids: git format-patch --full-index.
+          git clone --quiet --filter=blob:none --branch "$TAG" "https://github.com/$UPSTREAM.git" "$RUNNER_TEMP/up"
           # A patch that does not apply fails the run: no release.
           git -C "$RUNNER_TEMP/up" apply --3way --verbose "$GITHUB_WORKSPACE"/patches/*.patch
           sed -i -E "s/^version *=.*/version = $PLUS_VERSION/" "$RUNNER_TEMP/up/gradle.properties"
