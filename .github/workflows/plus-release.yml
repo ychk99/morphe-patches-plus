@@ -167,6 +167,23 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Run Morphe's tests of the changed parts
+        if: steps.choose.outputs.build == 'true'
+        working-directory: ${{ runner.temp }}/up
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The checks of Morphe's own pull requests, for the parts that the patches change. A failed
+          # test means no release. They run before the build: a later JVM task can recreate the
+          # bundle without its DEX file.
+          ./gradlew :patches:checkStringResources \
+            :extensions:shared-youtube:library:testDebugUnitTest \
+            :extensions:youtube:testDebugUnitTest \
+            :extensions:music:testDebugUnitTest \
+            --no-daemon
+
       - name: Build the patches
         if: steps.choose.outputs.build == 'true'
         working-directory: ${{ runner.temp }}/up
