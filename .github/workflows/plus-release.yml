@@ -5,7 +5,13 @@ run-name: Plus release ${{ inputs.upstream_tag || 'of the newest Morphe release'
 # v<Morphe version>-plus.<n>. It builds Morphe's newest stable release that has been public for at
 # least 6 hours, or the release given as upstream_tag, and ends without a build when this
 # repository already has a release of that Morphe version made with the same patches.
+# A pull request that changes the patches is built and tested the same way, without a release. Its
+# bundle is an artifact of the run.
 on:
+  pull_request:
+    paths:
+      - "patches/**"
+      - ".github/workflows/plus-release.yml"
   schedule:
     # Every 2 hours at minute 23, so a new Morphe release is built within about 2 hours of its
     # 6-hour wait.
@@ -17,10 +23,10 @@ on:
         type: string
         default: ""
 
-# Never run two at once: they would race on the tag and the release.
+# Never run two releases at once: they would race on the tag and the release.
 concurrency:
-  group: plus-release
-  cancel-in-progress: false
+  group: plus-release${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.number) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write # the patches-list.json commit, the tag and the release
@@ -144,6 +150,12 @@ jobs:
           git clone --quiet --filter=blob:none --branch "$TAG" "https://github.com/$UPSTREAM.git" "$RUNNER_TEMP/up"
           # A patch that does not apply fails the run: no release.
           git -C "$RUNNER_TEMP/up" apply --3way --verbose "$GITHUB_WORKSPACE"/patches/*.patch
+          # Morphe's token API is only for the official patches, and asks for a statement that the app
+          # was patched with them. That is not true for this build, so it must not have the statement.
+          if grep -rn "patched with the official patches" "$RUNNER_TEMP/up/extensions" "$RUNNER_TEMP/up/patches/src"; then
+            echo "::error::The source has the statement that only the official Morphe patches may make"
+            exit 1
+          fi
           sed -i -E "s/^version *=.*/version = $PLUS_VERSION/" "$RUNNER_TEMP/up/gradle.properties"
           grep -E '^version *=' "$RUNNER_TEMP/up/gradle.properties"
           git -C "$RUNNER_TEMP/up" status --short
@@ -194,8 +206,17 @@ jobs:
           echo "sha256=$(sha256sum "$mpp" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           sha256sum "$mpp"
 
+      - name: Keep the bundle of a pull request for tests
+        if: steps.choose.outputs.build == 'true' && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patches-${{ steps.choose.outputs.plus_version }}
+          path: ${{ steps.bundle.outputs.mpp }}
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Commit the patch list and publish the release
-        if: steps.choose.outputs.build == 'true'
+        if: steps.choose.outputs.build == 'true' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.choose.outputs.tag }}
@@ -217,11 +238,11 @@ jobs:
           {
             echo "Morphe Patches $VERSION with one added patch for YouTube Music: Remember audio/video mode."
             echo
-            echo "This is a modified build of Morphe Patches. It is not provided or endorsed by Morphe."
+            echo "This is a modified build of Morphe Patches. It is not provided or endorsed by Morphe. It does not use Morphe's token service, which is only for the official patches: YouTube Music uses 'Spoof video streams' instead."
             echo
             echo "- Built from Morphe's release $TAG: https://github.com/$UPSTREAM/releases/tag/$TAG"
             for f in patches/*.patch; do
-              echo "- The added patch: https://github.com/$GITHUB_REPOSITORY/blob/$PLUS_TAG/$f"
+              echo "- Applied to it: https://github.com/$GITHUB_REPOSITORY/blob/$PLUS_TAG/$f"
             done
             echo "- License: GNU General Public License v3.0 with the additional terms in NOTICE: https://github.com/$GITHUB_REPOSITORY/blob/$PLUS_TAG/NOTICE"
           } > "$RUNNER_TEMP/notes.md"
