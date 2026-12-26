@@ -1,0 +1,145 @@
+From 1fc7ac74303d11153057c351d701a59c7c9c7221 Mon Sep 17 00:00:00 2001
+From: Morphe patches plus <plus@localhost>
+Date: Sat, 26 Dec 2026 00:50:00 +0100
+Subject: [PATCH] fix(YouTube, YouTube Music): Do not use the Morphe token API
+
+The API is a private service that only the official Morphe patches may use. It asks for a
+statement that the app was patched with them, which is not true for this build.
+
+YouTube Music uses 'Spoof video streams' instead, as before Morphe Patches 2.8.0: local tokens
+do not work there. YouTube keeps local tokens, its default.
+---
+ .../settings/SharedYouTubeSettings.java       |  3 +-
+ .../spoof/MicroGStreamSpoofingPatch.java      | 39 +++++--------------
+ .../addresources/values/music/arrays.xml      |  4 +-
+ .../addresources/values/youtube/arrays.xml    |  2 -
+ 4 files changed, 13 insertions(+), 35 deletions(-)
+
+diff --git a/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/settings/SharedYouTubeSettings.java b/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/settings/SharedYouTubeSettings.java
+index 6c8d202ac57328c61df8a82fa5d4c0de36fb989f..80e7fe92d5676fea6c4269c0e6730dc5703ee202 100644
+--- a/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/settings/SharedYouTubeSettings.java
++++ b/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/settings/SharedYouTubeSettings.java
+@@ -269,7 +269,8 @@ public class SharedYouTubeSettings extends BaseSettings {
+                 MICROG_STREAM_SPOOFING.resetToDefault();
+                 SPOOF_VIDEO_STREAMS.save(true);
+             }
+-        } else if (IS_YOUTUBE_MUSIC && MICROG_STREAM_SPOOFING.get() == MicroGStreamSpoofing.LOCAL) {
++        } else if (MICROG_STREAM_SPOOFING.get() == MicroGStreamSpoofing.API) {
++            // Only the official Morphe patches may use the API.
+             MICROG_STREAM_SPOOFING.resetToDefault();
+         }
+         final boolean useMicroG = MICROG_STREAM_SPOOFING.get() != MicroGStreamSpoofing.DISABLED;
+diff --git a/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/MicroGStreamSpoofingPatch.java b/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/MicroGStreamSpoofingPatch.java
+index 7bea77db259dadf93352164a9168fd82170d473e..3c19c872a4302f6b9c97abc58e61ccf24f6287a3 100644
+--- a/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/MicroGStreamSpoofingPatch.java
++++ b/extensions/shared-youtube/library/src/main/java/app/morphe/extension/shared/spoof/MicroGStreamSpoofingPatch.java
+@@ -68,7 +68,7 @@ public class MicroGStreamSpoofingPatch {
+             if (!isMicroGSpoofingSupported()) {
+                 return DISABLED;
+             }
+-            return IS_YOUTUBE_MUSIC ? API : LOCAL;
++            return LOCAL;
+         }
+     }
+ 
+@@ -105,23 +105,6 @@ public class MicroGStreamSpoofingPatch {
+ 
+     private static final String MORPHE_PACKAGE_NAME_PREFIX = "app.morphe.";
+ 
+-    private static final String API_STATEMENT_KEY = "app.morphe.microg.api.statement";
+-    /**
+-     * Forks and derivative works must change this statement, because it is not true for them.
+-     * <p>
+-     * The terms of the NOTICE file (GPLv3 Section 7c) prohibit misrepresenting the origin of this code,
+-     * and require that modified versions are marked as different from the original. A fork or derivative work
+-     * that keeps this text claims to be the official Morphe patches, which these terms do not allow.
+-     * <p>
+-     * The Morphe token API is not part of this code and has no open source license. It is a private service that
+-     * only the official Morphe patches may use. Forks and derivative works must use local spoofing or
+-     * 'Spoof video streams' instead.
+-     */
+-    private static final String API_STATEMENT = "This app was patched with the official patches of "
+-            + "https://github.com/MorpheApp/morphe-patches, and not with a fork or derivative work. "
+-            + "I understand that the Morphe token API is a private service, is not open source, "
+-            + "and must not be used by any other project.";
+-
+     /**
+      * Error of the player if YouTube stops sending the video, because the app has no token that works.
+      */
+@@ -202,18 +185,12 @@ public class MicroGStreamSpoofingPatch {
+     /**
+      * Injection point.
+      * Called each time the app connects to a service of Google Play services.
+-     *
+-     * @param serviceAction Original action of the service.
+-     * @param extras        What the app sends to the service.
++     * <p>
++     * Does nothing. The Morphe token API is a private service that only the official Morphe patches may use,
++     * and asks for a statement that the app was patched with them. This is a modified build, so it makes
++     * no such statement. MicroG does not call the API without it.
+      */
+     public static void addApiStatement(@Nullable String serviceAction, Bundle extras) {
+-        try {
+-            if (isApiUsed(serviceAction)) {
+-                extras.putString(API_STATEMENT_KEY, API_STATEMENT);
+-            }
+-        } catch (Exception ex) {
+-            Logger.printException(() -> "addApiStatement failure", ex);
+-        }
+     }
+ 
+     static boolean isApiUsed(@Nullable String serviceAction) {
+@@ -233,9 +210,13 @@ public class MicroGStreamSpoofingPatch {
+     /**
+      * Not supported by a root installation, which uses Google Play services,
+      * or with a package name that Morphe MicroG does not allow.
++     * <p>
++     * Not supported by YouTube Music, where only tokens of the Morphe token API work. A modified build
++     * may not use that API, so YouTube Music uses 'Spoof video streams' instead.
+      */
+     private static boolean isMicroGSpoofingSupported() {
+-        return isPatchIncluded()
++        return !IS_YOUTUBE_MUSIC
++                && isPatchIncluded()
+                 && MicroGSupportPatch.isPatchIncluded()
+                 && (MicroGSupportPatch.isPackageNameOriginal()
+                 || Utils.getContext().getPackageName().startsWith(MORPHE_PACKAGE_NAME_PREFIX));
+diff --git a/patches/src/main/resources/addresources/values/music/arrays.xml b/patches/src/main/resources/addresources/values/music/arrays.xml
+index 91e1e39ab134ec87ec752a4f7e6b31d7c0cfc011..08c16243ec21a686598996cd25382a4e9dbbb3b5 100644
+--- a/patches/src/main/resources/addresources/values/music/arrays.xml
++++ b/patches/src/main/resources/addresources/values/music/arrays.xml
+@@ -152,13 +152,11 @@
+ 
+     <!-- misc.spoof.microGStreamSpoofingPatch -->
+     <string-array name="morphe_microg_stream_spoofing_entries">
+-        <!-- Local spoofing does not work with YouTube Music. -->
++        <!-- Local spoofing does not work with YouTube Music, and only the official patches may use the API. -->
+         <item>@string/morphe_microg_stream_spoofing_entry_1</item>
+-        <item>@string/morphe_microg_stream_spoofing_entry_3</item>
+     </string-array>
+     <string-array name="morphe_microg_stream_spoofing_entry_values">
+         <item>DISABLED</item>
+-        <item>API</item>
+     </string-array>
+ 
+     <!-- misc.spoof.spoofVideoStreamsPatch -->
+diff --git a/patches/src/main/resources/addresources/values/youtube/arrays.xml b/patches/src/main/resources/addresources/values/youtube/arrays.xml
+index 91850f2d377855010faa512c359d7951e2554fd1..2f3a32836eb379daef00a746ea419c3b98050756 100644
+--- a/patches/src/main/resources/addresources/values/youtube/arrays.xml
++++ b/patches/src/main/resources/addresources/values/youtube/arrays.xml
+@@ -229,12 +229,10 @@
+     <string-array name="morphe_microg_stream_spoofing_entries">
+         <item>@string/morphe_microg_stream_spoofing_entry_1</item>
+         <item>@string/morphe_microg_stream_spoofing_entry_2</item>
+-        <item>@string/morphe_microg_stream_spoofing_entry_3</item>
+     </string-array>
+     <string-array name="morphe_microg_stream_spoofing_entry_values">
+         <item>DISABLED</item>
+         <item>LOCAL</item>
+-        <item>API</item>
+     </string-array>
+ 
+     <!-- misc.spoof.spoofVideoStreamsPatch -->
+-- 
+2.43.0
+

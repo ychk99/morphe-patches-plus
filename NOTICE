@@ -31,4 +31,4 @@ service marks, or logos.
 
 =============
 
-Modified version: the releases of this repository (https://github.com/ychk99/morphe-patches-plus) are a modified build of Morphe Patches with one added patch, "Remember audio/video mode" for YouTube Music. They are not provided or endorsed by Morphe.
+Modified version: the releases of this repository (https://github.com/ychk99/morphe-patches-plus) are a modified build of Morphe Patches with one added patch, "Remember audio/video mode" for YouTube Music, and without the use of the Morphe token API, which only the official Morphe Patches may use. They are not provided or endorsed by Morphe.
